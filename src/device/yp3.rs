@@ -288,8 +288,18 @@ impl Yp3 {
 
     /// Reset into the flashed image (clears the recovery reason). The
     /// player drops off USB, so no reply is expected.
-    pub fn boot(&mut self) -> Result<(), String> {
+    /// Into Rockbox, a later unit's PMU state is first set to what
+    /// Rockbox's early boot accepts (pmu_boot_fix); says whether it was.
+    pub fn boot(&mut self, into_rockbox: bool) -> Result<bool, String> {
         self.load_svc()?;
+        let mut fixed = false;
+        if into_rockbox {
+            let (f23, f00, f20) = (self.pmu_read(0x23)?, self.pmu_read(0x00)?, self.pmu_read(0x20)?);
+            for (reg, v) in pmu_boot_fix(f23, f00, f20) {
+                self.pmu_write(reg, v)?;
+                fixed = true;
+            }
+        }
         let mut args = Vec::new();
         for w in [SVC_MAGIC, Op::Boot as u32, 0, 0, 0] {
             args.extend_from_slice(&w.to_le_bytes());
@@ -299,11 +309,35 @@ impl Yp3 {
         // A reply means the PMU flags looked wrong and it did not reset.
         match self.bot.exec(&cdb(CMD_RUNRAM, 0, ENTRY), 16, Data::In(64), Duration::from_millis(2500)) {
             Ok(r) => {
-                let st = u32::from_le_bytes(r[8..12].try_into().unwrap());
-                Err(err!(E330, "reset refused: {}", STATUS.get(st as usize).unwrap_or(&"?")))
+                let w = |i: usize| u32::from_le_bytes(r[i * 4..i * 4 + 4].try_into().unwrap());
+                // the payload replies with PMU 0x23, 0x00, 0x20 in words 3..5
+                Err(err!(
+                    E330,
+                    "reset refused: {} (PMU 23={:02x} 00={:02x} 20={:02x})",
+                    STATUS.get(w(2) as usize).unwrap_or(&"?"),
+                    w(3),
+                    w(4),
+                    w(5)
+                ))
             }
-            Err(_) => Ok(()),
+            Err(_) => Ok(fixed),
         }
+    }
+}
+
+/// Later units (stock yp3_2.0.43 with a smaller FIRM area) leave download
+/// mode, entered from stock, with PMU 0x00=48 and 0x20=3c. Rockbox's early
+/// boot (recovery-flags-yp3.c) accepts only 0x00 in {08, 09} and 0x20=2f,
+/// else it returns to the loader and the player stays dark; the payload's
+/// reset refuses them too. The writes, as (register, value), that bring
+/// exactly that state to what Rockbox expects: 0x20=2f is what Rockbox
+/// writes itself at every boot (reset bit clear), 0x08 what the reset
+/// leaves in 0x00 anyway. Any other state: none.
+pub fn pmu_boot_fix(f23: u32, f00: u32, f20: u32) -> Vec<(u32, u32)> {
+    if (f23 == 0 || f23 == 0xc0) && f00 == 0x48 && f20 == 0x3c {
+        vec![(0x20, 0x2f), (0x00, 0x08)]
+    } else {
+        Vec::new()
     }
 }
 
@@ -382,6 +416,23 @@ mod tests {
         moved[0x15] = 0xf0;
         assert_eq!(firm_size_variant(&moved, &want), None);
         assert_eq!(firm_size_variant(&t[..0x18], &want), None);
+    }
+
+    /// Later units leave download mode (from stock) at 0x00=48, 0x20=3c,
+    /// which Rockbox's early boot refuses: those two get the values it
+    /// expects. Any other state is left alone.
+    #[test]
+    fn only_the_stock_pmu_state_of_later_units_is_rewritten() {
+        let fix = vec![(0x20, 0x2f), (0x00, 0x08)];
+        assert_eq!(pmu_boot_fix(0x00, 0x48, 0x3c), fix);
+        assert_eq!(pmu_boot_fix(0xc0, 0x48, 0x3c), fix);
+        // after Rockbox ran, or the state the port was built on: nothing
+        assert_eq!(pmu_boot_fix(0x00, 0x88, 0x2f), vec![]);
+        assert_eq!(pmu_boot_fix(0x00, 0x08, 0x2f), vec![]);
+        // anything else unknown: nothing
+        assert_eq!(pmu_boot_fix(0x40, 0x48, 0x3c), vec![]);
+        assert_eq!(pmu_boot_fix(0x00, 0x48, 0x3d), vec![]);
+        assert_eq!(pmu_boot_fix(0x00, 0x49, 0x3c), vec![]);
     }
 
     /// The image must stay inside the unit's own FIRM area.

@@ -86,7 +86,7 @@ To report one, press **COPY REPORT** on the error screen: it puts the error and 
 | E318 | TS17: a written sector read back wrong. | Retry. Download mode still works and the backup is on disk. |
 | E320 | YP3: the player could not checksum its flash. | Reconnect and retry. |
 | E321 | A sector's checksum is wrong after writing. | Retry. If it repeats, return to stock and report it. |
-| E330 | YP3: the player refused to reset. | Unplug and press RESET. |
+| E330 | YP3: the player refused to reset: its power-chip flags (PMU 23, 00, 20, shown) are not in a state the flasher knows. The flash is written and checked. | Unplug and press RESET. Report the values. |
 | E331 | The new firmware did not start; the player is back in download mode. | Retry, or return to stock. |
 | E401 | YP3: a sector read differently twice during the backup. Nothing was written. | Reconnect and retry. |
 | E402 | TS17: two reads of the flash disagree during the backup. Nothing was written. | Reconnect and retry. |

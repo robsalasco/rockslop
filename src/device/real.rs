@@ -548,7 +548,11 @@ impl Real {
     fn reboot(&mut self, d: Dev, kind: Kind, into: Mode, ev: &Sink) -> Result<bool, String> {
         ev.phase(Phase::Reboot);
         match d {
-            Dev::Yp3(mut y) => y.boot()?,
+            Dev::Yp3(mut y) => {
+                if y.boot(into == Mode::Rockbox)? {
+                    ev.info("PMU set to what Rockbox boots from (00=08, 20=2f)");
+                }
+            }
             Dev::Ts17(mut t) => t.boot()?,
         }
         ev.warn(if into == Mode::Rockbox { "rebooting into Rockbox" } else { "rebooting into stock firmware" });
