@@ -117,6 +117,12 @@ fn mv_text(mv: Option<u32>) -> String {
     mv.map(|m| format!("{}.{:02} V", m / 1000, m % 1000 / 10)).unwrap_or_else(|| "--".into())
 }
 
+/// Enough charge to flash: 3.3 V or more, or no reading at all (download
+/// mode may not measure; nothing then says the cell is low).
+fn cell_ok(mv: Option<u32>) -> bool {
+    mv.is_none_or(|m| m >= 3300)
+}
+
 impl Backend for Real {
     fn scan(&mut self, ev: &Sink) -> Vec<Seen> {
         let now = seen_now();
@@ -132,7 +138,7 @@ impl Backend for Real {
             self.guarded.insert(s.kind, Instant::now());
             let Ok(_lock) = dev_lock(s.kind) else { continue };
             let r = match s.kind {
-                Kind::Yp3 => Yp3::open().and_then(|mut y| y.battery_guard().map(|(mv, c, st)| (Some(mv), c, st))),
+                Kind::Yp3 => Yp3::open().and_then(|mut y| y.battery_guard()),
                 Kind::Ts17 => Ts17::open().and_then(|mut t| {
                     t.install()?;
                     t.charger_guard()
@@ -146,7 +152,7 @@ impl Backend for Real {
                 } else {
                     "CHARGER OFF"
                 };
-                ev.probe("CELL", format!("{}  {what}", mv_text(mv)), Some(true));
+                ev.probe("CELL", format!("{}  {what}", mv_text(mv)), Some(cell_ok(mv)));
             }
         }
         now
@@ -278,9 +284,9 @@ impl Real {
                 } else {
                     "CHARGER OFF"
                 };
-                ev.probe("CELL", format!("{}  {what}", mv_text(Some(mv))), Some(mv > 3300));
-                if mv < 3300 {
-                    return Err(low_battery(mv));
+                ev.probe("CELL", format!("{}  {what}", mv_text(mv)), Some(cell_ok(mv)));
+                if let Some(m) = mv.filter(|&m| !cell_ok(Some(m))) {
+                    return Err(low_battery(m));
                 }
             }
             Dev::Ts17(t) => {
@@ -331,8 +337,8 @@ impl Real {
                 } else {
                     "CHARGER OFF"
                 };
-                ev.probe("CELL", format!("{}  {what}", mv_text(mv)), Some(mv.map(|m| m > 3300).unwrap_or(true)));
-                if let Some(m) = mv.filter(|&m| m < 3300) {
+                ev.probe("CELL", format!("{}  {what}", mv_text(mv)), Some(cell_ok(mv)));
+                if let Some(m) = mv.filter(|&m| !cell_ok(Some(m))) {
                     return Err(low_battery(m));
                 }
             }
@@ -985,6 +991,17 @@ fn prune(mount: &Path, keep: &std::collections::HashSet<&str>) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One rule for the CELL line and for refusing: 3.3 V or more passes,
+    /// below fails, and no reading at all passes (nothing says it's low).
+    #[test]
+    fn the_cell_passes_from_3_3_v_or_without_a_reading() {
+        assert!(!cell_ok(Some(2800)));
+        assert!(!cell_ok(Some(3299)));
+        assert!(cell_ok(Some(3300)));
+        assert!(cell_ok(Some(4100)));
+        assert!(cell_ok(None));
+    }
 
     /// Feeds `chunks` to a card file at `p` the way a sync does; says
     /// whether it wrote and how often `writing` ran.

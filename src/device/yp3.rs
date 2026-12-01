@@ -221,18 +221,19 @@ impl Yp3 {
         self.ok(Op::PmuWrite, [idx, v, 0]).map(|_| ())
     }
 
-    /// Battery mV (stock method) and charge enable; charging is switched
-    /// off at CHARGE_LIMIT_MV, since nothing in ROM USB stops it.
-    pub fn battery_guard(&mut self) -> Result<(u32, bool, bool), String> {
+    /// Battery mV (stock method; None when no conversion ran) and charge
+    /// enable; charging is switched off at CHARGE_LIMIT_MV, or without a
+    /// reading, since nothing in ROM USB stops it.
+    pub fn battery_guard(&mut self) -> Result<(Option<u32>, bool, bool), String> {
         let r47 = self.pmu_read(0x47)?;
         self.pmu_write(0x47, r47 | 0x10)?;
         std::thread::sleep(Duration::from_millis(50));
         let raw = self.pmu_read(0x2e)?;
         self.pmu_write(0x47, r47 & !0x10)?;
-        let mv = (2800.0 + 14.173 * (raw & 127) as f32) as u32;
+        let mv = battery_mv(raw);
         let charge = self.pmu_read(0x17)?;
         let mut stopped = false;
-        if charge & 4 != 0 && mv >= CHARGE_LIMIT_MV {
+        if charge & 4 != 0 && mv.is_none_or(|m| m >= CHARGE_LIMIT_MV) {
             self.pmu_write(0x17, charge & !4)?;
             stopped = true;
         }
@@ -303,5 +304,36 @@ impl Yp3 {
             }
             Err(_) => Ok(()),
         }
+    }
+}
+
+/// PMU 0x2e's 7-bit code in mV (2800 + 14.173 per step, Rockbox's
+/// power-yp3.c). Code 0 is no reading: download mode entered from the
+/// stock firmware never runs the conversion and 0x2e stays 0x80.
+fn battery_mv(raw: u32) -> Option<u32> {
+    match raw & 0x7f {
+        0 => None,
+        code => Some(2800 + code * 14173 / 1000),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// PMU 0x2e reads 0x80 in download mode entered from stock firmware:
+    /// no conversion ran. Its 7-bit code 0 is no reading, not 2.80 V.
+    #[test]
+    fn a_zero_battery_code_is_no_reading() {
+        assert_eq!(battery_mv(0x80), None);
+        assert_eq!(battery_mv(0x00), None);
+    }
+
+    /// mV = 2800 + 14.173 * code, as Rockbox's power-yp3.c.
+    #[test]
+    fn a_battery_code_converts_to_millivolts() {
+        assert_eq!(battery_mv(0x4c), Some(3877));
+        assert_eq!(battery_mv(0xcc), Some(3877));
+        assert_eq!(battery_mv(0x7f), Some(4599));
     }
 }
