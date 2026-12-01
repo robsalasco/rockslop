@@ -317,6 +317,35 @@ fn battery_mv(raw: u32) -> Option<u32> {
     }
 }
 
+/// The partition table's first entry (count words, then FIRM: name, start,
+/// size), as the package's expect line covers it.
+pub const TABLE: (u32, u32) = (0xD000, 0x1C);
+/// The FIRM size Rockbox's package.py expects (FIRM_END - FIRM_START).
+const PKG_FIRM_SIZE: u32 = 0x192B18;
+
+/// Some yp3_2.0.43 units have a smaller FIRM size in their table
+/// (0x174270). Rockbox leaves the table alone and does not read it, and
+/// the bootloader checks no CRC of it. If the size is the one thing that
+/// differs from `want`, the end of this unit's FIRM area.
+pub fn firm_size_variant(table: &[u8], want: &[u8; 32]) -> Option<u32> {
+    if table.len() != TABLE.1 as usize {
+        return None;
+    }
+    let mut t = table.to_vec();
+    t[0x18..0x1C].copy_from_slice(&PKG_FIRM_SIZE.to_le_bytes());
+    if crate::pkg::sha256(&t) != *want {
+        return None;
+    }
+    let word = |o: usize| u32::from_le_bytes(table[o..o + 4].try_into().unwrap());
+    Some(word(0x14) + word(0x18))
+}
+
+/// Every (offset, size) inside the FIRM area that starts at 0xE000 and
+/// ends at `firm_end`.
+pub fn image_fits(segs: &[(u32, u32)], firm_end: u32) -> bool {
+    segs.iter().all(|&(o, n)| o >= WRITABLE.0 && o + n <= firm_end)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,6 +356,40 @@ mod tests {
     fn a_zero_battery_code_is_no_reading() {
         assert_eq!(battery_mv(0x80), None);
         assert_eq!(battery_mv(0x00), None);
+    }
+
+    /// This unit's table at 0xD000 (yp3_2.0.43, FIRM 0xE000+0x174270) and
+    /// the package's expect line for it (FIRM 0xE000+0x192B18).
+    const UNIT_TABLE: &str = "030000000300000000000000000000004649524d00e0000070421700";
+    const PKG_TABLE: &str = "3b8c6abe37c52ede4ade536275ee0cb772b68861ed78b27246c7728fefc66661";
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    /// A table that differs from the package's only in the FIRM size is
+    /// known: the end of this unit's FIRM area comes back.
+    #[test]
+    fn a_smaller_firm_size_is_the_only_accepted_difference() {
+        let want: [u8; 32] = unhex(PKG_TABLE).try_into().unwrap();
+        let t = unhex(UNIT_TABLE);
+        assert_eq!(firm_size_variant(&t, &want), Some(0xE000 + 0x174270));
+        // anything else different: unknown
+        let mut other = t.clone();
+        other[0] = 4;
+        assert_eq!(firm_size_variant(&other, &want), None);
+        let mut moved = t.clone();
+        moved[0x15] = 0xf0;
+        assert_eq!(firm_size_variant(&moved, &want), None);
+        assert_eq!(firm_size_variant(&t[..0x18], &want), None);
+    }
+
+    /// The image must stay inside the unit's own FIRM area.
+    #[test]
+    fn the_image_must_fit_the_firm_area() {
+        assert!(image_fits(&[(0xE000, 0x142000)], 0x182270));
+        assert!(!image_fits(&[(0xE000, 0x142000), (0x180000, 0x3000)], 0x182270));
+        assert!(!image_fits(&[(0xD000, 0x1000)], 0x182270));
     }
 
     /// mV = 2800 + 14.173 * code, as Rockbox's power-yp3.c.

@@ -605,8 +605,19 @@ impl Real {
         };
 
         ev.phase(Phase::Verify);
+        // a YP3 whose table differs only in its FIRM size: the image must
+        // then fit that smaller FIRM area (checked once it is read)
+        let mut firm_end = None;
         for e in &pkg.expect {
             let (a, b) = (e.offset as usize, e.offset as usize + e.size as usize);
+            let variant = (kind == Kind::Yp3 && (e.offset, e.size) == yp3::TABLE && b <= cur.len())
+                .then(|| yp3::firm_size_variant(&cur[a..b], &e.sha256))
+                .flatten();
+            if let Some(end) = variant.filter(|_| sha256(&cur[a..b]) != e.sha256) {
+                firm_end = Some(end);
+                ev.probe("BOOTLOADER", format!("0x{a:06x} FIRM ends 0x{end:06x} KNOWN VARIANT"), Some(true));
+                continue;
+            }
             if b > cur.len() || sha256(&cur[a..b]) != e.sha256 {
                 ev.probe("BOOTLOADER", format!("0x{a:06x}+{:x} UNKNOWN", e.size), Some(false));
                 return Err(err!(E301, "this player's flash at 0x{a:06x} is not what the package was built for; nothing was written"));
@@ -619,6 +630,13 @@ impl Real {
         let segs = pkg.read_flash()?;
         if segs.is_empty() {
             return Err(err!(E152, "the package has no firmware image"));
+        }
+        if let Some(end) = firm_end {
+            // whole sectors: the tail of the last one is erased too
+            let spans: Vec<(u32, u32)> = segs.iter().map(|(s, _)| (s.offset, s.size.div_ceil(yp3::SECTOR) * yp3::SECTOR)).collect();
+            if !yp3::image_fits(&spans, end) {
+                return Err(err!(E302, "the firmware image does not fit this player's FIRM area (ends 0x{end:06x}); nothing was written"));
+            }
         }
         if kind == Kind::Ts17 {
             match segs.iter().find(|(s, _)| s.offset == ts17::APP) {

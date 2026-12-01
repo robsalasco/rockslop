@@ -77,6 +77,7 @@ To report one, press **COPY REPORT** on the error screen: it puts the error and 
 | E266 | TS17: the flash's model name is not a TS17 (a TS28 has the same chip). Nothing was written. | Use a package built for that player. |
 | E270 | Battery too low to flash. | Charge it, then retry. |
 | E301 | The player's bootloader is not the one the package was built for. Nothing was written. | Use a package for this player. Report it if it should match. |
+| E302 | YP3: the partition table has a smaller firmware area than the package expects, and the image does not fit in it. Nothing was written. | Report it. |
 | E310 | YP3: a write to a protected sector was refused. | Should not happen. Report it. |
 | E311 | TS17: a write to a protected sector was refused. | Should not happen. Report it. |
 | E315 | YP3: writing a sector failed (status follows). | Retry. Download mode still works and the backup is on disk. |
