@@ -15,6 +15,8 @@
 //!                                         Rockbox running, no Down+RESET
 //!   rockslop-cli restore yp3|ts17 [IMAGE] return to stock (a stock backup
 //!                                         here, else on Rockbox's card)
+//!   rockslop-cli boot yp3|ts17            leave download mode: reset into
+//!                                         what the flash holds; writes nothing
 //!   rockslop-cli backups [yp3|ts17]       list firmware backups
 //!   rockslop-cli card                     where Rockbox's USB disk is mounted
 //!
@@ -55,7 +57,7 @@ fn usage() -> ExitCode {
         "usage: rockslop-cli status | check PACKAGE | probe yp3|ts17 | flash PACKAGE |\n       \
          flash yp3|ts17 [VERSION] | releases [yp3|ts17] | fetch yp3|ts17 [VERSION] |\n       \
          sync PACKAGE | sync yp3|ts17 [VERSION] |\n       \
-         restore yp3|ts17 [IMAGE] | backups [yp3|ts17] | card\n\
+         restore yp3|ts17 [IMAGE] | boot yp3|ts17 | backups [yp3|ts17] | card\n\
          options: --yes  --wait SECS  --demo  --no-backsies  --version\n\
          {}",
         rockslop::WEBSITE
@@ -109,7 +111,7 @@ fn main() -> ExitCode {
         }
     }
     // the log, for the commands that talk to a player or check a package
-    if !o.demo && matches!(args.first().map(String::as_str), Some("probe" | "flash" | "sync" | "restore" | "check" | "fetch")) {
+    if !o.demo && matches!(args.first().map(String::as_str), Some("probe" | "flash" | "sync" | "restore" | "boot" | "check" | "fetch")) {
         rockslop::log::open(&format!("rockslop-cli {}", args.join(" ")));
     }
     let r = match args.first().map(String::as_str) {
@@ -137,6 +139,10 @@ fn main() -> ExitCode {
         },
         Some("fetch") if args.len() <= 3 => match kind_arg(args.get(1)) {
             Some(k) => fetch(k, args.get(2).map(String::as_str)).map(|p| println!("{}", p.display())),
+            None => return usage(),
+        },
+        Some("boot") => match kind_arg(args.get(1)) {
+            Some(k) => boot(&o, k),
             None => return usage(),
         },
         Some("restore") => match kind_arg(args.get(1)) {
@@ -379,6 +385,16 @@ fn probe(o: &Opts, kind: Kind) -> Result<(), String> {
     let mut h = hub(o);
     wait_rom(o, &mut h, kind)?;
     h.send(Cmd::Probe(kind));
+    run(&mut h, false, None)
+}
+
+/// Leave download mode: reset the player into whatever its flash holds,
+/// correcting the power chip first where a later unit's reset would be
+/// refused. Nothing is read back and nothing is written.
+fn boot(o: &Opts, kind: Kind) -> Result<(), String> {
+    let mut h = hub(o);
+    wait_rom(o, &mut h, kind)?;
+    h.send(Cmd::Boot(kind));
     run(&mut h, false, None)
 }
 

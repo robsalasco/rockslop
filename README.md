@@ -117,6 +117,7 @@ rockslop-cli releases [yp3|ts17]        # the releases on GitHub
 rockslop-cli fetch  yp3|ts17 [VERSION]  # download one; prints where it went
 rockslop-cli sync   PACKAGE | yp3|ts17 [VERSION]  # only the card, when the flash is done (no Down+RESET)
 rockslop-cli restore yp3|ts17 [IMAGE]   # default: a stock backup here, or on Rockbox's card
+rockslop-cli boot   yp3|ts17     # leave download mode: start what the flash holds (writes nothing)
 rockslop-cli backups [yp3|ts17]
 rockslop-cli card                # where Rockbox's USB disk is mounted
     --yes  (don't ask)  --wait SECS  (default 300)  --demo
