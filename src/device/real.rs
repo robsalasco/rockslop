@@ -549,8 +549,8 @@ impl Real {
         ev.phase(Phase::Reboot);
         match d {
             Dev::Yp3(mut y) => {
-                if y.boot(into == Mode::Rockbox)? {
-                    ev.info("PMU set to what Rockbox boots from (00=08, 20=2f)");
+                if y.boot()? {
+                    ev.info("PMU set so the reset is accepted (00=08, 20=2f)");
                 }
             }
             Dev::Ts17(mut t) => t.boot()?,
